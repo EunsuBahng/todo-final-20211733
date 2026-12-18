@@ -1,0 +1,113 @@
+# secure-build-publish-20211733.yml — build-publish 워크플로 하드닝본 (문제 5-1 · 5-2)
+name: secure-build-publish
+
+on:
+  push:
+    branches: [main]                 # main 병합(push) 시에만 빌드 · 게시
+  pull_request:
+    branches: [main]                 # PR 은 테스트만 (pull_request: fork 에 secret · 쓰기 토큰 없음)
+  schedule:
+    - cron: "0 0 * * 1"              # cron 은 UTC → 월요일 00:00 UTC = 월요일 KST 09:00
+  workflow_dispatch:
+
+permissions: {}                      # 기본 권한 없음, job 단위로 최소 권한만 부여
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: todo-gemini-agent-final
+  AR_HOST: asia-northeast3-docker.pkg.dev
+
+jobs:
+  test:
+    runs-on: ubuntu-latest           # self-hosted 대신 매번 폐기되는 GitHub 호스티드 러너
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install & pytest
+        working-directory: backend
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pytest -q
+
+  build:
+    needs: test                      # job 이름 test 와 일치
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write                # ghcr.io push (GITHUB_TOKEN)
+      id-token: write                # GCP WIF 용 OIDC 토큰
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set image names (소문자)
+        env:
+          OWNER: ${{ github.repository_owner }}
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_AR_REPO: ${{ vars.GCP_AR_REPO }}
+        run: |
+          echo "GH_IMAGE=ghcr.io/${OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
+          echo "AR_IMAGE=${AR_HOST}/${GCP_PROJECT_ID}/${GCP_AR_REPO}/${IMAGE_NAME}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login ghcr.io (GITHUB_TOKEN)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: GCP auth (Workload Identity Federation, 키 없음)
+        id: gcp
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          token_format: access_token
+
+      - name: Login Artifact Registry (단기 access token)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.AR_HOST }}
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+
+      - name: Build & push (불변 태그 = 커밋 SHA)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile-20211733
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          build-args: |
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+          tags: |
+            ${{ env.GH_IMAGE }}:${{ github.sha }}
+            ${{ env.AR_IMAGE }}:${{ github.sha }}
+
+      - name: Print digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          SHA: ${{ github.sha }}
+        run: |
+          echo "image digest = ${DIGEST}"
+          echo "ghcr = ${GH_IMAGE}:${SHA}@${DIGEST}"
+          echo "ar   = ${AR_IMAGE}:${SHA}@${DIGEST}"
+          echo "### image digest = \`${DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"

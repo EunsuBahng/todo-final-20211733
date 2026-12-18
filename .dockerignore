@@ -1,5 +1,39 @@
-node_modules
-**/__pycache__
+# VCS · 비밀
+.git
+.gitignore
+.github
+.env
+.env.*
+!.env.example
+**/*.pem
+**/*key*.json
+
+# 테스트
+backend/spec
+**/spec
+**/tests
+**/test_*.py
+**/pytest.ini
 **/.pytest_cache
+**/coverage
+**/.coverage
+
+# 문서
+**/*.md
+**/*.pdf
+LICENSE
+
+# 빌드 산출물 · 캐시
+**/node_modules
+**/__pycache__
+**/*.pyc
 backend/.venv
 backend/src/static
+client/dist
+
+# 앱과 무관한 파일 (매니페스트 · 바이너리 · 스크립트)
+*.exe
+compose*.y*ml
+kind-*.yaml
+GKE-*.yaml
+scripts
