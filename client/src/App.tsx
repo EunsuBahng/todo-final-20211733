@@ -43,6 +43,7 @@ function Main() {
         <Container>
             <Row>
                 <Col md={{ offset: 3, span: 6 }}>
+                    <h1 className="text-center mt-3">Final-20211733</h1>
                     <LanguageSwitch />
                     <Greeting />
                     {/* 탭 전환 시 다시 불러오므로 등록/삭제 결과가 항상 반영된다 */}
